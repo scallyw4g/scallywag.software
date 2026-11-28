@@ -1,0 +1,222 @@
+<body>
+  <div>
+    <h5>Nov 28, 2026</h5>
+    <h1>A (novel?) GPU Compiler Architecture for Voxel Worlds</h1>
+  </div>
+
+  <h3>TL;DR</h3>
+  <p>
+    The world editor in <a href="https://github.com/scallyw4g/bonsai">Bonsai</a>
+    supports massive, dynamic worlds by storing a <em>description</em> of the
+    world, instead of the world itself.  That description includes textures,
+    shader programs, layers, edits, and brushes, which all combine to produce
+    the final result.  A compiler turns that high-level description into a
+    stream of GPU-friendly operations, and an uber-shader driven pipeline
+    executes up to 64 discrete programs in one fused kernel.
+  </p>
+
+  <p>
+    This structure has a resemblances to many other GPU compilers: a friendly
+    frontend describes a computation, a lower-level representation makes it
+    executable, and a runtime schedules work on an accelerator.  The key
+    difference is the ubershader.  The compiler generates a list of ops that's
+    fed through a shader-based interpreter, executing many programs fused into
+    a single kernel dispatch.
+  </p>
+
+  <h3>Problem Statement</h3>
+  <p>
+    Bonsai has a procedural voxel world. Shaders can generate mountains,
+    caves, plains, or whatever else we can convince them to do. That's a
+    pretty good starting point, but it doesn't answer an important question:
+    what if I want a doorway <em>right here</em>?
+  </p>
+  <p>
+    I want to place shapes, layer noise on top, and come back later to tweak
+    them, while harnessing the incredible amount of compute modern GPUs give us
+    access to.  The editor needs to combine authored decisions with generated
+    data in a way that is flexible for artists to manipulate, and fast for a
+    GPU to execute.
+  </p>
+  <p>
+    The basic idea is to store the <em>recipe</em> for the world, and generate
+    the result for a chunk of the world on demand.  When a chunk needs to be
+    generated, run the terrain recipe, apply the intersecting edits, and build
+    the resulting mesh:
+  </p>
+  <pre><code>
+         author edits & brushes (the recipie)
+                 |
+                 v
+        gather edits per chunk
+                 |
+                 v
+            GPU op stream
+                 |
+                 v
+           Exec GPU ops
+                 |
+                 v
+      readback -&gt; mesh -&gt; draw
+
+</code></pre>
+  <h3>The Frontend: Describing an Edit</h3>
+  <p>
+    An edit has a region, a global rotation, and a brush. A brush has an
+    ordered collection of layers, plus a blend mode for combining the
+    finished brush with the world. Individual layers describe things like a
+    sphere, a box, or a noise function, with their own transforms, colors, and
+    blend modes.
+  </p>
+  <p>
+    A sphere layer can add a rounded mass, while a noise layer can perturb the
+    result. Change the selection or brush settings and the affected terrain
+    is regenerated instantly. Brushes are reusable, with per-edit overrides for
+    individual instances.
+  </p>
+  <p>
+    These are CSG-style operations: we sample and combine density fields
+    to describe a shape. In Bonsai, a positive value is solid and a
+    nonpositive value is air.  Using density fields as the base primitive makes
+    boolean operations like union, difference and intersection trivial.  Color
+    is blended alongside the density using it's own blend function.
+  </p>
+
+  <h3>The Middele-End: Which Edits Matter?</h3>
+  <p>
+    Most edits are nowhere near the chunk we're generating, so evaluating
+    every edit for every voxel would be .. less than ideal. Bonsai uses a
+    tree structure to associate edits with world regions.  When an edit moves
+    or changes size, the editor updates those associations and marks both the
+    old and new regions for regeneration.
+  </p>
+
+  <h3>The Backend: Lowering the Brush</h3>
+  <p>
+    The editor's representation is nice for people. The GPU would rather
+    have something flatter. Each frame, a scheduler walks the current world
+    representation and generates a list of candidate chunks, sorted by a
+    priority heuristic.  The top candidates are added to a terrain batch job
+    for the frame.  For each chunk in the frame's terrain batch, the compiler
+    gathers its intersecting edits, orders them, applies per-instance changes,
+    and turns the edits into a flat list of GPU-friendly
+    <code>world_edit_op</code> records.
+  </p>
+  <p>
+    Each operation carries the parameters needed to evaluate a single layer,
+    including its type, transform, blend mode, color, and bounds. Flags mark
+    the first and last layers of a brush, so the shader knows when to start
+    accumulation for a new brush, and when to blend the result into the world.
+  </p>
+  <p>
+  The <code>world_edit_op</code>s for a batch of chunks are packed into a
+  single buffer, with a range for each chunk. For example:
+  </p>
+  <pre><code>   
+    // Parens () indicate brush boundaries
+    // Braces [] indicate a brush layer
+
+    // Chunk A is affected by two brushes, the first with two layers, the second with one layer
+    chunk A: ([sphere] [perlin]) ([box])
+
+    // Chunk B is affected by one brush with two layers
+    chunk B: ([pyramid] [voronoi])
+
+    all ops: [ A0 A1 A2 B0 B1 ]
+    ranges:  A = [0, 2], B = [3, 4]
+
+</code></pre>
+  <p>
+    An edit can appear in more than one chunk's range. Each chunk gets the
+    operations it needs sorted by a global application ordinal. This matters
+    because blending depends on what came before.
+  </p>
+
+  <h3>The Executor: Ubershader interpreter</h3>
+  <p>
+    The terrain pipeline uses OpenGL fragment shaders and framebuffer
+    textures.  This is a holdover from WebGL builds that did not support
+    compute shaders.  All chunk memory is packed into a single 2D texture.  A
+    user-authored shaping pass generates the base terrain, and a second
+    user-authored decoration pass computes normals, decorates the terrain, and
+    applies the authored edits. A final pass packs the resulting voxel data
+    into a compressed representation suitable for transfer back to CPU memory.
+  </p>
+  <p>
+    The CPU uploads the operations and per-chunk ranges in shader storage
+    buffers. Each pixel (thread) identifies its chunk and sample position,
+    walks that chunk's range, checks the edit bounds, and evaluates the
+    applicable layers.  Samples for each chunk run in parallel, while the
+    operations for one sample remain ordered.
+  </p>
+
+  <p>
+    When bindless textures are supported, a textured layer can carry a
+    resident texture handle in its operation. The shader samples it while
+    evaluating the layer, keeping the texture choice with the operation
+    rather than requiring a separate draw call for every textured brush.
+  </p>
+
+  <h3>Back Across the Boundary</h3>
+  <p>
+    After the final pass in the ubershader, fences and a pixel buffer
+    coordinate readback.  The pixel readback happens on a separate GL context
+    to ensure the PCI-e transfer happens interleaved with the work on the main
+    compute engine.  Readback into CPU memory is a necessary step for gameplay
+    reasons; it gives the programmer a chance to run arbitrary code on the
+    results.  This is where we have a chance to spawn entities, static objects,
+    or additional edits.
+  </p>
+
+  <p>
+    Once the spawning callbacks have completed, the CPU uses a fast binary
+    algorithm to mesh the voxels, and uploads the mesh to the GPU for rendering.
+  </p>
+
+  <h3>Wait .. Isn't This a Compiler?</h3>
+  <p>
+    At some point along the way, I realized what I was building has strong
+    resemblence to AI compilers.
+  </p>
+  <ul>
+    <li><strong>Frontend:</strong> an ML model is expressed in layers and
+      operators; a Bonsai world is described using different operators, but the
+      structure is similar.</li>
+    <li><strong>Lower-level representation:</strong> a compiler lowers model
+      operations to a representation suitable for execution; Bonsai lowers
+      brush layers to GPU-facing operation records.</li>
+    <li><strong>Partitioning:</strong> a ML runtime decides what work and
+      data a device needs; Bonsai does the same; it gathers edit and texture
+      data, lowers the program, schedules it, and executes.</li>
+    <li><strong>Execution:</strong> accelerator kernels process many values
+      in parallel; Bonsai evaluates terrain samples in parallel on the GPU.</li>
+    <li><strong>Runtime boundary:</strong> both systems have to care about
+      buffers, synchronization, data movement, and who consumes the result.</li>
+  </ul>
+  <p>
+    The analogy has limits: an ML compiler may optimize a tensor graph and
+    generate specialized kernels, while Bonsai interprets an ordered
+    operation stream in a shared shader. It doesn't compile a new kernel for
+    each brush, though this is certainly on the roadmap to experiment with.
+  </p>
+  <p>
+    Still, both benefit from separating <em>what the user means</em> from
+    <em>how the machine executes it</em>. The editor can present shapes and
+    layers; the execution path can deal with chunks, buffers, and shader
+    invocations. Keeping those boundaries explicit gives us places to
+    measure, improve, and reason about the work.
+  </p>
+
+  <h3>Source Diving</h3>
+  <p>
+    For the implementation, start with
+    <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/editor.h">the edit and brush structures</a>,
+    <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/editor.cpp">editor and octree updates</a>,
+    <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/world_gen.cpp">terrain job preparation and readback</a>,
+    <a href="https://github.com/scallyw4g/bonsai/blob/master/shaders/terrain/world_edit.fragmentshader">the edit shader</a>,
+    and <a href="https://github.com/scallyw4g/bonsai/blob/master/shaders/terrain/shaping/terrain_ubershader.fragmentshader">the terrain stages</a>.
+    The <a href="https://github.com/scallyw4g/bonsai/blob/master/docs/editor.md">editor guide</a>
+    has more detail on using the tools.
+  </p>
+</body>
+</html>

@@ -36,6 +36,8 @@ const ROUTE_VIM_BLOG_GUI_IV                     = "/vim/blog/gui-iv";
 
 const ROUTE_VIM_BLOG_POOF_I                     = "/vim/blog/poof-i";
 
+const ROUTE_VIM_BLOG_BONSAI_WORLDS              = "/vim/blog/bonsai-worlds"
+
 const INTRO_ANIM_COMPLETE = "IntroAnimationComplete"
 const INDEX_ANIM_COMPLETE = "IndexAnimationComplete"
 
