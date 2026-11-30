@@ -240,18 +240,15 @@ Meshing algorithm -&gt; Upload mesh to GPU -&gt; draw
     something that's scheduled, uploaded and executed on an accelerator. 
   </p>
   <h4>Similarities</h4>
-  <ol>
-    <li><strong>Program Description:</strong> both an AI compiler and Bonsai store a program description in a higher-level format.
-      AI compilers take python and weight data as inputs, where the Bonsai analogues are brush layers and texture data.
-      Bonsai even has an analogue to activation data; the currently accumulating brush.</li>
-    <li><strong>Lowering:</strong> both translate the input into a form suitable for execution. </li>
-    <li><strong>Scheduling:</strong> both arrange work for an accelerator, and attempt to minimize kernel dispatch overhead. </li>
-    <li><strong>Resources:</strong> both manage buffers, synchronization, and data movement on the accelerator and in CPU memory. </li>
-  </ol>
+  <p><strong>Program Description:</strong> both an AI compiler and Bonsai store a program description in a higher-level format.
+    AI compilers take python and weight data as inputs, where the Bonsai analogues are brush layers and texture data.
+    Bonsai even has an analogue to activation data; the currently accumulating brush.</p>
+  <p><strong>Lowering:</strong> both translate the input into a form suitable for execution. </p>
+  <p><strong>Scheduling:</strong> both arrange work for an accelerator, and attempt to minimize kernel dispatch overhead. </p>
+  <p><strong>Resources:</strong> both manage buffers, synchronization, and data movement on the accelerator and in CPU memory. </p>
 
   <h4>Differences</h4>
-  <ol>
-    <li><strong>Execution:</strong> 
+    <p><strong>Execution:</strong> 
       The most interesting difference, from my perspective, is the idea to fuse
       the program into a single kernel dispatch by using an interpreter in the
       shader.  Clearly this technique has a per-op cost to decode the
@@ -261,8 +258,7 @@ Meshing algorithm -&gt; Upload mesh to GPU -&gt; draw
       overhead.  The closest analogue I could find would be cuda graphs, though
       without deeper investigation of the implementation it's unclear to me how
       close of an analogue it really is.
-    </li>
-  </ol>
+    </p>
 
   <h3>Future Work</h3>
   <p>
