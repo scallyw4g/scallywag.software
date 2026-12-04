@@ -2,303 +2,252 @@
   <div>
     <h5>Nov 28, 2026</h5>
     <h1>A GPU Compiler for Voxel Worlds</h1>
+    <div class="part-link-container">
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds">
+          <h4 class="part-link-0 active">Part I</h4>
+          <h4 class="part-link-1 active">Architecture</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-ii">
+          <h4 class="part-link-0">Part II</h4>
+          <h4 class="part-link-1">Frontend</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-iii">
+          <h4 class="part-link-0">Part III</h4>
+          <h4 class="part-link-1">Lowering</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-iv">
+          <h4 class="part-link-0">Part IV</h4>
+          <h4 class="part-link-1">Execution</h4>
+        </a>
+      </div>
+    </div>
   </div>
 
   <h3>Introduction</h3>
   <p>
-    The world generator in <a href="https://github.com/scallyw4g/bonsai">Bonsai</a>
-    supports massive, dynamic worlds by storing a <em>description</em> of the
-    world, instead of the world itself.  This is a common technique found in
-    voxel engines, but Bonsai takes it one step further.  The typical
-    description found in other engines includes textures, shader programs and
-    C++ code.  Bonsai introduces an artist-driven, CSG-style editor into the
-    pipeline that combines brushes, layers and hand-placed edits with authored
-    shaders to produce a detailed world with a high degree of artistic control.
+    Procedural terrain generation in voxel engines is commonplace for two reasons.
+    Voxel worlds are typically intractable to compute or store all at once, so
+    we generate the world in a piece-wise fashion from a seed.  Worlds are
+    generated in 'chunks', which can be computed in any order using a
+    deterministic algorithm to produce the same result.
   </p>
 
   <p>
-    Bonsai uses a bespoke compiler to achieve this; it transforms a high-level
-    world description into a flat stream of GPU-friendly operations, and an
-    ubershader-based execution pipeline runs up to 64 fused programs in
-    parallel.  Using this structure, Bonsai is able to achieve high levels
-    of artistic control while keeping execution units saturated and kernel
-    dispatch overhead to a minimum.
+    Typically, terrain generators combine many layers of procedural noise to
+    produce a final result.  Minecraft, for example, makes use of 1D, 2D and 3D
+    noise in their pipeline, followed by a 'spawning' pass for things like
+    trees, buildings, mobs, etc.  This is a common approach in voxel engines,
+    but has one serious deficiency; structure sizes are capped at the size of a
+    single chunk.  It is possible to work around this deficiency by keeping a
+    dependency graph and ordering chunk generation, but this is effectively a
+    hack and still imposes significant limitations on structure size. 
   </p>
 
+  <p>
+    Bonsai uses a bespoke compiler to turn this description into work the GPU
+    can execute.  The CPU selects chunks and lowers the edits that affect them
+    into streams of operations.  An ubershader interprets those streams,
+    processing a batch of chunk programs together instead of issuing a draw
+    call for every brush.
+  </p>
+  <p>
+    This part looks at the architecture from the editor through rendering.
+    The rest of the series takes a closer look at the
+    <a href="/vim/blog/bonsai-worlds-ii">frontend</a>,
+    <a href="/vim/blog/bonsai-worlds-iii">lowering</a>, and
+    <a href="/vim/blog/bonsai-worlds-iv">execution</a>.
+  </p>
   <p>
     <img class="full-width" src="/assets/bonsai_orc_outpost_2.png"></img>
   </p>
 
-  <h3>Problem Statement</h3>
+  <h3>The Problem</h3>
   <p>
-    Voxel engines tend to rely heavily on procedural generation techniques.
-    In Bonsai, terrain shaders can generate mountains, caves, plains, and
-    whatever else we can convince them to do. That's a pretty good starting
-    point, but it doesn't answer an important question: what if I want a
-    doorway <em>right here</em>?
+    Terrain shaders can generate mountains, caves, plains, and whatever else we
+    can convince them to do.  That's a pretty good starting point, but it
+    doesn't answer an important question: what if I want a doorway
+    <em>right here</em>?
   </p>
-
   <p>
     Artists need to place shapes, sculpt terrain, layer noise on top, and come
-    back later to tweak them, while harnessing the incredible amount of compute
-    modern GPUs give us access to.  The editor needs to combine authored and
-    generated data in a way that is flexible for artists to manipulate, and
-    fast for a GPU to execute.
+    back later to tweak them, while harnessing the compute modern GPUs give us
+    access to.  The editor needs to combine authored and generated data in a
+    way that's flexible to manipulate and practical for a GPU to execute.
   </p>
-
   <p>
-    The basic idea is to store the <em>description</em> for the world, and generate
-    the result for a chunk of the world on demand.  When a chunk needs to be
-    generated, the following process happens:
+    The basic idea is to generate chunks on demand from the world description:
   </p>
+  <figure class="terrain-pipeline-figure">
+    <div class="terrain-pipeline-scroll" role="region" aria-label="Terrain generation chart" tabindex="0">
+      <table class="terrain-pipeline" aria-label="Terrain generation and draw loop">
+        <colgroup>
+          <col class="terrain-pipeline-label-column">
+        </colgroup>
+        <colgroup>
+          <col class="terrain-pipeline-authoring-column">
+          <col><col><col>
+          <col class="terrain-pipeline-tail-column">
+        </colgroup>
+        <thead>
+          <tr class="terrain-pipeline-time-row">
+            <td></td>
+            <th scope="colgroup" colspan="5" aria-label="Time progresses from left to right">
+              Time
+              <div class="terrain-pipeline-time-arrow" aria-hidden="true"></div>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="terrain-pipeline-artist">
+            <th scope="row">Artist</th>
+            <td class="terrain-pipeline-authoring">
+              <div class="terrain-pipeline-section-title">Frontend</div>
+              <div class="terrain-pipeline-authoring-step">
+                <div>Author Brushes,</div>
+                <div>World Edits,</div>
+                <div>and Shaders</div>
+              </div>
+            </td>
+            <td></td><td></td><td></td><td></td>
+          </tr>
+          <tr class="terrain-pipeline-lowering">
+            <th scope="row"><strong>CPU</strong></th>
+            <td></td>
+            <td class="terrain-pipeline-cpu-work">
+              <div class="terrain-pipeline-section-title">Lowering</div>
+              <div class="terrain-pipeline-step">Traverse world, gather chunks to generate</div>
+              <div class="terrain-pipeline-step">Lower intersecting edits to GPU ops</div>
+              <div class="terrain-pipeline-step">Dispatch Terrain Ubershader</div>
+            </td>
+            <td></td>
+            <td class="terrain-pipeline-cpu-work">
+              <div class="terrain-pipeline-section-title">Spawning & Meshing</div>
+              <div class="terrain-pipeline-step">Gameplay spawning</div>
+              <div class="terrain-pipeline-step">Mesh and Upload to GPU</div>
+            </td>
+            <td></td>
+          </tr>
+          <tr class="terrain-pipeline-execution">
+            <th scope="row"><strong>GPU</strong></th>
+            <td></td><td></td>
+            <td class="terrain-pipeline-gpu-work">
+              <div class="terrain-pipeline-section-title">Execution</div>
+              <div class="terrain-pipeline-step">Terrain Shaping</div>
+              <div class="terrain-pipeline-step">Calculate gradients, Decoration, Apply Edits</div>
+              <div class="terrain-pipeline-step">Calculate Gradients, Pack into readback buffer</div>
+            </td>
+            <td></td><td></td>
+          </tr>
+          <tr class="terrain-pipeline-drawing">
+            <th scope="row"><strong>GPU</strong></th>
+            <td class="terrain-pipeline-gpu-work" colspan="5">
+              <div class="terrain-pipeline-section-title">Draw loop</div>
+              <div class="terrain-pipeline-step">Drawing</div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <figcaption>Terrain generation and rendering, from authoring to the draw loop.</figcaption>
+  </figure>
 
-  <pre><code>
-
-                 |
-                 |   In the Editor
-                 |
-                 v
-   author shaders, edits and brushes
-       (the world description)
-                 |
-                 |
-                 |   Executing on the CPU
-                 |
-                 v
-        Gather edits per chunk
-                 |
-                 v
-     Lower edits to GPU op stream
-                 |
-                 |
-                 |   Executing on the GPU
-                 |
-                 v
-          Exec terrain shaders
-                 |
-                 v
-           Apply Edit Ops
-                 |
-                 v
-         Compress for readback
-                 |
-                 v
-           Readback to CPU 
-                 |
-                 |
-                 |   Executing on the CPU
-                 |
-                 v
-      C++ Entity/Asset/Edit Spawning 
-                 |
-                 v
-Meshing algorithm -&gt; Upload mesh to GPU -&gt; draw
-
-</code></pre>
-
+  <h3>The Frontend: Describing the World</h3>
   <p>
-    Clearly, there's a lot going on here.  Let's break it down into a few parts.
+    An edit has a region, a rotation, and a brush.  A brush contains an
+    ordered collection of layers, plus a blend mode for combining the
+    finished brush with the world.  Individual layers describe shapes or noise,
+    along with their transforms, colors, and blend modes.
   </p>
-
-
-  <h3>The Frontend: Edits and Brushes</h3>
   <p>
-    Edits are the backbone of the authored world data in Bonsai.  An edit has a
-    region, a global rotation, and a brush.
+    For example, a sphere layer can add a rounded mass, while a noise layer
+    perturbs it.  Brushes are reusable, with per-edit overrides for individual
+    instances.  Editing a brush updates the edits that reference it.
   </p>
-
   <p>
-    A brush is an ordered collection of layers, plus a blend mode for combining
-    the finished brush with the world. Individual brush layers describe things
-    like a sphere, a box, or a noise function, with their own transforms,
-    colors, and blend modes.
+    These are CSG-style operations: we sample and combine density fields to
+    describe a shape.  Density supports operations such as union, difference,
+    and intersection; color is blended alongside it.
   </p>
 
+  <h3>Scheduling and Lowering</h3>
   <p>
-    For example, a sphere layer can add a rounded mass, while a noise layer can
-    perturb or carve away at the result.  Brushes are reusable, with per-edit
-    overrides for individual instances.  Changing the brush automatically
-    updates all edits that reference the brush.
+    Most edits are nowhere near the chunk we're generating.  Bonsai uses a
+    spatial tree to associate edits with world regions and marks affected
+    regions for regeneration when edits change.  A scheduler prioritizes
+    candidate chunks and selects a batch for terrain generation.
   </p>
-
   <p>
-    Edits are CSG-style operations; we sample and combine density fields
-    to describe a shape.  Using density fields as the base primitive makes
-    boolean operations like union, difference and intersection trivial.  Color
-    is blended alongside the density using it's own blend function.
+    For each selected chunk, the compiler gathers its edits, orders them, and
+    applies per-instance changes to the brushes.  It lowers the visible brush
+    layers into GPU-friendly operation records and packs the results into a
+    shared buffer with a range for each chunk.  Order matters: each blend
+    depends on the result of earlier operations.
   </p>
 
-  <h3>The Middele-End: Gathering Edits</h3>
+  <h3>Execution and Readback</h3>
   <p>
-    Most edits are nowhere near the chunk we're generating, and evaluating
-    every edit for every voxel would be .. less than ideal. Bonsai uses a
-    tree structure to associate lists of edits with world regions.  When an
-    edit is updated, the runtime walks that associations tree and marks both the
-    old and new regions for regeneration.
+    The terrain pipeline uses OpenGL fragment shaders and framebuffer
+    textures, a holdover from WebGL builds without compute shaders.  A single
+    ubershader is dispatched in three stages: shaping generates base terrain;
+    decoration computes gradients, decorates the terrain, and applies edits;
+    and a final stage computes gradients and packs the voxel data.
   </p>
-
-  <h3>The Backend: Lowering Brushes</h3>
   <p>
-    The editor's representation is nice for artists, but the GPU would rather
-    have something flatter. Each frame, a scheduler walks the current world
-    tree and generates a list of candidate chunks for generation, sorted by a
-    priority heuristic.  The top candidates are added to a batch job for the
-    frame.  For each chunk in the frame's batch, the runtime gathers its
-    intersecting edits, orders them, applies per-instance changes, and turns
-    the edits into a flat list of GPU-friendly <code class='inline'>world_edit_op</code>
-    records.
+    During the edit stage, each sample walks its chunk's operation range and
+    evaluates applicable layers in order.  Samples run in parallel, and
+    multiple chunk programs share the same dispatch.  Bindless texture handles
+    can carry a layer's texture choice with its operation.
   </p>
-
   <p>
-    Each op encodes the parameters needed to evaluate a single brush layer,
-    including its type, transform, blend mode, color, and bounds. Flags mark
-    the first and last layers of a brush, so the shader knows when to start
-    accumulation a new brush, and when to blend the result into the world.
+    Fences and a pixel buffer coordinate readback on a separate GL context.
+    Once the voxel data is back on the CPU, gameplay callbacks can spawn
+    entities, assets, or additional edits.  The CPU then meshes the voxels
+    and uploads the mesh to the GPU for rendering.
   </p>
 
+  <h3>This Looks Suspiciously Like an AI Compiler</h3>
   <p>
-    The <code class='inline'>world_edit_op</code>s for a batch of up to 64
-    chunks are packed into a single buffer, with a range for each chunk. For
-    example:
+    Both systems turn a high-level description of work into something that's
+    lowered, scheduled, uploaded, and executed on an accelerator.  Both need
+    to manage buffers, synchronization, and data movement.  The inputs differ:
+    an AI compiler works with model operations and weights, while Bonsai
+    works with edits, brush layers, and textures.
   </p>
-
-  <pre><code>   
-    // Parens () indicate brush boundaries
-    // Braces [] indicate a brush layer
-
-    // Chunk A is affected by two brushes, the first with two layers, the second with one layer
-    chunk A: ([sphere] [perlin]) ([box])
-
-    // Chunk B is affected by one brush with two layers
-    chunk B: ([pyramid] [voronoi])
-
-    all ops: [ A0 A1 A2 B0 B1 ]
-    ranges:  A = [0, 2], B = [3, 4]
-
-</code></pre>
   <p>
-    An edit can appear in more than one chunk's range. Each chunk gets the
-    operations it needs sorted by a global application ordinal. This matters
-    because blending depends on what came before.
+    The execution strategy is the interesting difference.  An AI compiler may
+    optimize a tensor graph and generate specialized kernels; Bonsai
+    interprets per-chunk operation streams in a shared shader.  That trades
+    per-operation decoding and potential divergence for fewer dispatches.
+    Whether a similar tradeoff helps an AI workload would need its own
+    investigation, particularly for operations that require communication
+    across values.
   </p>
-
-  <h3>Execution: An ubershader interpreter</h3>
-  <p>
-    The terrain pipeline uses OpenGL fragment shaders and framebuffer textures.
-    This is a holdover from WebGL builds that did not support compute shaders.
-    When the time comes to do more serious performance optimization on this
-    system, the first order of business will be to port it to compute shaders.
-  </p>
-
-  <p>
-    The CPU uploads the operations and per-chunk ranges in shader storage
-    buffers. Each pixel (voxel) identifies its chunk and sample position, walks
-    that chunk's edit op range, checks the edit bounds, and evaluates the
-    layer.  Samples for each chunk run in parallel, while the operations for
-    one sample remain ordered.
-  </p>
-
-  <p>
-    When bindless textures are supported, a textured layer can carry a
-    resident texture handle in its operation. The shader samples it while
-    evaluating the layer, keeping the texture choice with the operation
-    rather than requiring a separate draw call for every textured brush.  There
-    is currently no fallback for drivers that do not support bindless textures.
-  </p>
-
-  <p>
-    The execution engine for this system is a three-stage pipeline.  This is
-    where the ubershader comes into play.  To minimize driver overhead, we pack
-    these three stages into a single ubershader and dispatch it three times,
-    incrementing a "Stage" ordinal on each dispatch.
-  </p>
-
-  <p>
-    The first dispatch is a user-authored 'shaping' stage that generates the
-    base terrain. The second dispatch computes gradients, runs a second
-    user-authored decoration function, and finally applies the authored edits.
-    The final dispatch computes gradients again, and packs the resulting data
-    into a compressed representation suitable for transfer back to CPU memory.
-  </p>
-
-  <h3>Readback</h3>
-  <p>
-    After the final render pass in the ubershader, fences and a pixel buffer
-    coordinate readback.  The pixel readback happens on a separate GL context
-    to ensure the PCI-e transfer happens interleaved with the work on the main
-    compute engine.  Readback into CPU memory is a necessary step for gameplay
-    reasons; it gives the programmer a chance to run arbitrary code on the
-    results.  This is where we have a chance to spawn entities, static assets,
-    or additional edits.
-  </p>
-
-  <p>
-    Once the spawning callbacks have completed, the CPU uses a fast binary meshing
-    algorithm on the voxel data, and uploads the mesh to the GPU for rendering.
-  </p>
-
-  <h3>This looks suspiciously like an AI Compiler</h3>
-  <p>
-    At some point along the way, I realized what I was building has a lot in
-    common with AI compilers. Both turn a high-level description of work into
-    something that's scheduled, uploaded and executed on an accelerator. 
-  </p>
-  <h4>Similarities</h4>
-  <p><strong>Program Description:</strong> both an AI compiler and Bonsai store a program description in a higher-level format.
-    AI compilers take python and weight data as inputs, where the Bonsai analogues are brush layers and texture data.
-    Bonsai even has an analogue to activation data; the currently accumulating brush.</p>
-  <p><strong>Lowering:</strong> both translate the input into a form suitable for execution. </p>
-  <p><strong>Scheduling:</strong> both arrange work for an accelerator, and attempt to minimize kernel dispatch overhead. </p>
-  <p><strong>Resources:</strong> both manage buffers, synchronization, and data movement on the accelerator and in CPU memory. </p>
-
-  <h4>Differences</h4>
-    <p><strong>Execution:</strong> 
-      The most interesting difference, from my perspective, is the idea to fuse
-      the program into a single kernel dispatch by using an interpreter in the
-      shader.  Clearly this technique has a per-op cost to decode the
-      instruction (in this case, a brush layer), and may struggle when there's
-      a need to serlialize a result across layers (sum, layernorm, etc) but as
-      far as I can tell this is a novel technique for reducing kernel dispatch
-      overhead.  The closest analogue I could find would be cuda graphs, though
-      without deeper investigation of the implementation it's unclear to me how
-      close of an analogue it really is.
-    </p>
 
   <h3>Future Work</h3>
   <p>
-    For the moment, I'm calling this system more-or-less 'done enough'.  When I
-    inevitably loop back to working on this, the first order of business is to
-    port it from the traditional vertex/fragment pipeline to compute shaders.
-    The traditional pipeline gives users very little control over memory, and
-    restricts advanced tiling techniques to conform to how a specific driver
-    tiles/untiles the framebuffer.
+    The first step I'd take when returning to this system is to port it to
+    compute shaders.  The vertex/fragment pipeline gives us limited control
+    over memory layout and restricts tiling to the driver's framebuffer
+    implementation.
   </p>
   <p>
-    Once ported, it would be interesting to study the cost/benefit ratio of
-    using an interpreter as a means of reducing kernel dispatch overhead in an
-    AI compiler context.  In terms of pushing the voxel world generator forward,
-    more careful memory profiling would be a good step towards a more advanced
-    tiling strategy.
-  </p>
-  <p>
-    The backend of the compiler tiles operations in an effort to reduce thread
-    divergence on the accelerator, which I expect to be the main bottleneck to
-    using an interpreter.  My initial profiling results seem promising, though
-    there is still significant profiling, analysis, and tuning work to be done
-    with respect to tiling.
+    From there, it would be interesting to profile memory access and thread
+    divergence, explore better tiling strategies, and study the cost and
+    benefit of an interpreter in an AI compiler context.
   </p>
 
-
-  <h3>Source Code</h3>
+  <h3>Next: The Frontend</h3>
   <p>
-    For the implementation, start with
-    <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/editor.h">the edit and brush structures</a>,
-    <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/editor.cpp">editor and octree updates</a>,
-    <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/world_gen.cpp">terrain job preparation and readback</a>,
-    <a href="https://github.com/scallyw4g/bonsai/blob/master/shaders/terrain/world_edit.fragmentshader">the edit shader</a>,
-    and <a href="https://github.com/scallyw4g/bonsai/blob/master/shaders/terrain/shaping/terrain_ubershader.fragmentshader">the ubershader</a>.
-    The <a href="https://github.com/scallyw4g/bonsai/blob/master/docs/editor.md">editor guide</a>
-    has more detail on using the tools.
+    What does an artist actually describe when placing an edit?
+    <a href="/vim/blog/bonsai-worlds-ii">Part II: Frontend</a> takes a closer
+    look at edits, brushes, layers, and how they fit together.
   </p>
 </body>
 </html>

@@ -297,3 +297,141 @@ img.full-width {
   margin-bottom: 1.5rem;
 }
 
+.terrain-pipeline-figure {
+  margin: 0 0 1.3rem;
+}
+
+.terrain-pipeline-scroll {
+  overflow-x: auto;
+  background: var(--background-dark);
+}
+
+.terrain-pipeline {
+  width: 100%;
+  min-width: 860px;
+  table-layout: fixed;
+  border-spacing: 4px 8px;
+  font-family: inherit;
+}
+
+.terrain-pipeline-label-column {
+  width: calc(7ch + 8px);
+}
+
+.terrain-pipeline-authoring-column {
+  /* width: calc(20ch - 4px); */
+}
+
+.terrain-pipeline-tail-column {
+  width: 32px;
+}
+
+.terrain-pipeline th,
+.terrain-pipeline td {
+  padding: 8px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.terrain-pipeline th {
+  padding: 8px 2px;
+  background: var(--background-light);
+  color: var(--text-normal);
+  font-size: 1rem;
+  font-weight: normal;
+  white-space: nowrap;
+  border-bottom: 2px solid var(--link-color-2);
+}
+
+.terrain-pipeline td {
+  background: var(--background-dark);
+  border: 1px solid var(--background-light);
+}
+
+.terrain-pipeline .terrain-pipeline-time-row th,
+.terrain-pipeline .terrain-pipeline-time-row td {
+  background: transparent;
+  border: 0;
+}
+
+.terrain-pipeline-time-arrow {
+  position: relative;
+  height: 2px;
+  margin: 8px 0;
+  background: var(--text-normal);
+}
+
+.terrain-pipeline-time-arrow::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 8px solid var(--text-normal);
+}
+
+.terrain-pipeline-artist th,
+.terrain-pipeline td.terrain-pipeline-authoring {
+  background: rgba(188, 50, 110, 0.25);
+  border-color: var(--link-color-5);
+}
+
+.terrain-pipeline-artist th {
+  font-weight: bold;
+  font-size: 0.85rem;
+}
+
+.terrain-pipeline-lowering th,
+.terrain-pipeline td.terrain-pipeline-cpu-work {
+  background: var(--link-color-1);
+  border-color: var(--link-color-2);
+}
+
+.terrain-pipeline td.terrain-pipeline-cpu-work {
+  vertical-align: top;
+}
+
+.terrain-pipeline-execution th,
+.terrain-pipeline-drawing th,
+.terrain-pipeline td.terrain-pipeline-gpu-work {
+  background: rgba(163, 76, 39, 0.25);
+  border-color: var(--link-color-3);
+}
+
+.terrain-pipeline-section-title {
+  margin-bottom: 10px;
+  font-weight: bold;
+}
+
+.terrain-pipeline-step,
+.terrain-pipeline-authoring-step {
+  padding: 12px 8px;
+  background: var(--background-dark);
+  border-left: 2px solid var(--link-color-2);
+  color: var(--text-normal);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.terrain-pipeline-gpu-work .terrain-pipeline-step {
+  border-left-color: var(--link-color-3);
+}
+
+.terrain-pipeline-authoring-step {
+  border-left-color: var(--link-color-5);
+}
+
+.terrain-pipeline-step + .terrain-pipeline-step {
+  margin-top: 10px;
+}
+
+.terrain-pipeline-drawing .terrain-pipeline-step {
+  max-width: 180px;
+  margin: 0 auto;
+}
+
+.terrain-pipeline-figure figcaption {
+  margin-top: 8px;
+}
+
