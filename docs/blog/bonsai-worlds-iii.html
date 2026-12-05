@@ -1,0 +1,147 @@
+<body>
+  <div>
+    <h5>Dec 3, 2026</h5>
+    <h1>A GPU Compiler for Voxel Worlds</h1>
+    <div class="part-link-container">
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds">
+          <h4 class="part-link-0">Part I</h4>
+          <h4 class="part-link-1">Architecture</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-ii">
+          <h4 class="part-link-0">Part II</h4>
+          <h4 class="part-link-1">Frontend</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-iii">
+          <h4 class="part-link-0 active">Part III</h4>
+          <h4 class="part-link-1 active">Lowering</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-iv">
+          <h4 class="part-link-0">Part IV</h4>
+          <h4 class="part-link-1">Execution</h4>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <h3>From Brushes to Operations</h3>
+  <p>
+    <a href="/vim/blog/bonsai-worlds-ii">Part II</a> described the edits,
+    brushes, and layers an artist works with.  Here we'll follow the handoff
+    to the GPU: how does an edit become a sequence of instructions the shader
+    can interpret?
+  </p>
+  <p>
+    The inputs are selected chunks and the edits associated with their regions.
+    Each edit references a reusable brush, whose ordered layers describe
+    shapes or noise.  The output is a flat buffer of
+    <code class="inline">world_edit_op</code> records and a separate range
+    for each chunk in the batch.
+  </p>
+
+  <h3>1. Gather and Order the Edits</h3>
+  <p>
+    <code class="inline">LaunchTerrainGenJob</code> walks the selected batch
+    of world-tree nodes.  For each node, it locks the node's edit list, skips
+    hidden edits, and sorts the remaining edits by their global application
+    ordinal.  An edit can be associated with multiple chunks, so it can be
+    lowered into more than one chunk's stream.
+  </p>
+  <p>
+    The sort isn't just for convenience.  A brush may subtract from or blend
+    with the result of a previous brush, so evaluating edits in a different
+    order can produce a different world.
+  </p>
+
+  <h3>2. Resolve a Brush Instance</h3>
+  <p>
+    For each edit with a brush, the runtime copies the brush and applies the
+    edit's instance change records to that copy.  This preserves the reusable
+    brush while letting one edit override its settings.
+  </p>
+  <p>
+    Hidden layers are skipped.  The compiler identifies the first and last
+    <em>visible</em> layers, then computes a conservative edit bound by
+    unioning the visible layers' transformed bounds.  That bound will let the
+    shader reject samples outside the edit.
+  </p>
+
+  <h3>3. Lower Each Visible Layer</h3>
+  <p>
+    <code class="inline">WorldEditOpForBrushLayer</code> builds a
+    <code class="inline">world_edit_op</code> for each visible layer.  The
+    op contains a layer type, blend modes, transform, color, value
+    modifiers, optional texture handle, and the parameters needed by the
+    particular shape or noise function.
+  </p>
+  <p>
+    Some settings need interpretation rather than a simple copy.  The
+    function combines the edit and layer rotations, converts color from HSV to
+    RGB, and derives certain shape dimensions from the edit's bounds when the
+    layer uses relative values.  It also expresses the original shape bounds
+    relative to the chunk.  The separately computed transformed bounds become
+    chunk-relative clipping bounds on every operation in the edit.
+  </p>
+  <p>
+    For a textured layer, the compiler requests the texture asset if needed.
+    If the texture is loaded, the layer will carry the texture handle and a
+    scaling value through to the shader.
+  </p>
+
+  <h3>4. Preserve Brush Boundaries</h3>
+  <p>
+    Flattening the layers removes the original brush structure, but the
+    interpreter still needs to know when to start and finish a brush.  Each
+    operation carries the brush blend mode, and flags mark the first and last
+    visible layers.  A one-layer brush has both flags.  The first visible
+    layer's blend mode is set to union so it initializes the brush
+    accumulator; the completed brush is then blended into the world using
+    the separate brush blend mode.
+  </p>
+  <p>
+    The flags also mean hidden layers don't accidentally define the boundary.
+    If all layers are hidden, the edit emits no operations.
+  </p>
+
+  <h3>5. Pack the Batch</h3>
+  <p>
+    Once each chunk's operations are built, they are copied back-to-back into
+    one buffer.  Each chunk receives a start and an <em>exclusive</em> end
+    offset into that buffer.  For example:
+  </p>
+  <pre><code>
+    // Parentheses are brushes; brackets are layers.
+    chunk A: ([sphere] [perlin]) ([box])
+    chunk B: ([pyramid] [voronoi])
+    chunk C: no visible edits
+
+    all ops: [ A0 A1 A2 B0 B1 ]
+    ranges:  A = [0, 3), B = [3, 5), C = [5, 5)
+
+</code></pre>
+  <p>
+    The empty range for C means the shader has nothing to interpret for that
+    chunk.  The order within each range is still the edit order followed by
+    each brush's layer order; packing doesn't merge or reorder brushes.
+  </p>
+  <p>
+    With the batch packed, the CPU uploads the operation and range buffers.
+    <a href="/vim/blog/bonsai-worlds-iv">Part IV: Execution</a> follows those
+    records through the shader and back to the CPU.
+  </p>
+
+  <h3>Source Code</h3>
+  <p>
+    Start with
+    <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/world_gen.cpp">terrain job preparation and buffer upload</a>,
+    <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/editor.cpp">layer lowering and instance edits</a>,
+    and <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/editor.h">the operation and editor structures</a>.
+  </p>
+</body>
+</html>

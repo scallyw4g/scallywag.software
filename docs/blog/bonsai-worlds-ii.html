@@ -1,0 +1,122 @@
+<body>
+  <div>
+    <h5>Dec 3, 2026</h5>
+    <h1>A GPU Compiler for Voxel Worlds</h1>
+    <div class="part-link-container">
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds">
+          <h4 class="part-link-0">Part I</h4>
+          <h4 class="part-link-1">Architecture</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-ii">
+          <h4 class="part-link-0 active">Part II</h4>
+          <h4 class="part-link-1 active">Frontend</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-iii">
+          <h4 class="part-link-0">Part III</h4>
+          <h4 class="part-link-1">Lowering</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-iv">
+          <h4 class="part-link-0">Part IV</h4>
+          <h4 class="part-link-1">Execution</h4>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <h3>Describing a World</h3>
+  <p>
+    <a href="/vim/blog/bonsai-worlds">Part I</a> introduced the pipeline that
+    turns a world description into voxel terrain.  The frontend is where that
+    description comes from: technical artists author terrain shaders, build
+    brushes, and place edits to control the result.
+  </p>
+
+  <h3>Edits: Where to Apply a Brush</h3>
+  <p>
+    A <code class="inline">world_edit</code> associates a region and rotation
+    with a brush.  In the editor, an artist selects a box in the world and
+    chooses the brush to apply there.  Moving or resizing the selection changes
+    the edit without requiring the artist to rebuild the underlying terrain.
+  </p>
+  <p>
+    An edit also carries instance-specific changes, visibility flags, and an
+    application ordinal.  The ordinal gives edits a consistent order, which
+    matters when overlapping edits blend with results produced earlier.
+  </p>
+
+  <h3>Brushes: Reusable Recipes</h3>
+  <p>
+    A brush is an ordered collection of layers, plus a blend mode that
+    describes how the finished brush combines with the world.  Brushes are
+    reusable: multiple edits can refer to the same brush, each with its own
+    region, rotation, and overrides.
+  </p>
+  <p>
+    A brush layer describes a shape or noise function and how its result
+    combines with preceding layers.  Shape choices include rectangles, spheres,
+    cylinders, and tori; noise choices include Perlin and Voronoi.  Layers
+    carry their own settings, including rotation, offset, color or texture,
+    blend mode, and value modifiers.
+  </p>
+  <p>
+    For example, a sphere layer can establish a rounded mass, while a later
+    noise layer can perturb or carve it.  Layers can also be hidden while an
+    artist experiments; hidden layers remain in the brush but don't contribute
+    to the generated terrain.
+  </p>
+  <p>
+    Some shape dimensions can be expressed relative to the edit's bounds.
+    That lets the same brush adapt to differently sized selections, while
+    per-layer transforms provide additional control over the sampled shape.
+  </p>
+
+  <p>
+    Changing a shared brush changes the recipe used by its edits.  An
+    individual edit can still override brush settings for that instance;
+    those changes don't require a separate brush for every placement.
+  </p>
+
+  <h3>Combining Density and Color</h3>
+  <p>
+    The terrain is described using density and color fields.  A positive
+    density is solid; a nonpositive density is air.  Shape and noise layers
+    produce values that can be combined with boolean operations such as
+    union, intersection, and difference.
+  </p>
+  <p>
+    There are two levels of blending.  A layer's blend mode combines that
+    layer with the accumulated result of earlier layers in the brush.  The
+    brush's blend mode combines the completed brush with the world.
+    Color is carried alongside the density result and is blended using it's own
+    blend function.
+  </p>
+
+  <h3>Procedural Shaders and Authored Edits</h3>
+  <p>
+    Brushes don't replace procedural generation.  User-authored shaping and
+    decoration shaders supply the base terrain, and edits modify the result.
+    This makes it possible to generate a mountain procedurally and still
+    place a doorway exactly where it's needed.
+  </p>
+  <p>
+    The editor's representation is convenient for authoring, but it isn't
+    what the GPU consumes directly.  <a href="/vim/blog/bonsai-worlds-iii">Part III:
+    Lowering</a> follows the conversion from these reusable, editable objects
+    to ordered per-chunk operation streams.
+  </p>
+
+  <h3>Source Code</h3>
+  <p>
+    See <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/editor.h">the edit and brush structures</a>,
+    <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/editor.cpp">the editor implementation</a>,
+    and the <a href="https://github.com/scallyw4g/bonsai/blob/master/docs/editor.md">editor guide</a>.
+  </p>
+</body>
+</html>

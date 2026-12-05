@@ -1,0 +1,128 @@
+<body>
+  <div>
+    <h5>Dec 3, 2026</h5>
+    <h1>A GPU Compiler for Voxel Worlds</h1>
+    <div class="part-link-container">
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds">
+          <h4 class="part-link-0">Part I</h4>
+          <h4 class="part-link-1">Architecture</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-ii">
+          <h4 class="part-link-0">Part II</h4>
+          <h4 class="part-link-1">Frontend</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-iii">
+          <h4 class="part-link-0">Part III</h4>
+          <h4 class="part-link-1">Lowering</h4>
+        </a>
+      </div>
+      <div class="part-link">
+        <a href="/vim/blog/bonsai-worlds-iv">
+          <h4 class="part-link-0 active">Part IV</h4>
+          <h4 class="part-link-1 active">Execution</h4>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <h3>Running a Batch</h3>
+  <p>
+    <a href="/vim/blog/bonsai-worlds-iii">Part III</a> left us with a buffer
+    of lowered operations and an exclusive range for each chunk.  Now the GPU
+    needs to generate the base terrain, interpret the edits, and produce
+    voxel data the CPU can use.
+  </p>
+  <p>
+    Bonsai uses OpenGL fragment shaders and framebuffer textures for this
+    work, a holdover from WebGL builds without compute shaders.  A single
+    ubershader runs in three passes, selected by a stage uniform: shaping,
+    decoration and edits, then finalization.
+  </p>
+
+  <h3>Mapping Voxels to Fragments</h3>
+  <p>
+    Each pass renders a quad into a texture holding a batch of chunks.
+    A fragment corresponds to a voxel sample.  For a chunk with per-axis
+    texture dimension D, the shader packs sample (x, y, z) of chunk k into:
+  </p>
+  <pre><code>
+    texel.x = x + D * y
+    texel.y = z + D * k
+</code></pre>
+  <p>
+    The inverse mapping lets a fragment recover its chunk index and local
+    sample position.  Per-chunk basis and resolution data then place that
+    sample in the world.  This lets many chunks share a pass while each
+    sample still finds the operation range for its own chunk.
+  </p>
+
+  <h3>Shaping and Decoration</h3>
+  <p>
+    The shaping pass calls the user-authored shaping function to produce base
+    density and color.  The decoration pass reads those values, computes a
+    normal from neighboring density samples, and calls the user-authored
+    decoration function.  It then applies the chunk's edit stream to the
+    decorated result.
+  </p>
+  <p>
+    Before the decoration pass, the CPU uploads the operations and chunk
+    ranges to shader storage buffers.  A chunk with an empty range simply
+    has no edit operations to evaluate.
+  </p>
+
+  <h3>The Ubershader Interpreter</h3>
+  <p>
+    For each sample, <code class="inline">ApplyWorldEdits</code> walks from
+    its chunk's <code class="inline">OpStart</code> up to, but not including,
+    <code class="inline">OpEnd</code>.  At a first-layer flag it resets the
+    brush accumulators.  Samples outside the edit's clipping bounds skip
+    evaluation; inside those bounds, the shader selects the shape or noise
+    function, applies value modifiers, and blends the layer into the brush.
+  </p>
+  <p>
+    At the last-layer flag, the completed brush is blended into the terrain
+    using its brush blend mode.  The operation also carries the original
+    shape bounds for sampling, separate from the expanded clipping bounds
+    used to account for transformed layers.
+  </p>
+  <p>
+    Textured operations can carry bindless texture handles, allowing the
+    shader to choose a texture as part of the operation.  The operations for
+    one sample remain ordered, while samples across the batch run in
+    parallel.  Interpreting multiple chunk programs in one edit pass avoids
+    a separate draw for every brush, but adds decoding and potentially
+    divergent work to the shader.
+  </p>
+
+  <h3>Finalization and Readback</h3>
+  <p>
+    The final pass recomputes normals from the edited terrain and packs the
+    solid bit, normal, and color into a 32-bit value per sample.  A fence
+    coordinates completion of the render work before readback on the
+    transfer thread's GL context.  That context reads the packed texture
+    into a pixel buffer and places another fence for the readback.
+  </p>
+  <p>
+    Once the data is available on the CPU, gameplay callbacks can inspect it
+    and spawn entities, assets, or additional edits.  The CPU meshes the
+    voxel data and uploads the mesh to the GPU for rendering.
+  </p>
+  <p>
+    The current fragment-shader approach keeps the batch together, but limits
+    control over memory layout.  A compute-shader port and more profiling of
+    memory access and divergence are natural next steps.
+  </p>
+
+  <h3>Source Code</h3>
+  <p>
+    See <a href="https://github.com/scallyw4g/bonsai/blob/master/src/engine/world_gen.cpp">dispatch and readback</a>,
+    <a href="https://github.com/scallyw4g/bonsai/blob/master/shaders/terrain/shaping/terrain_ubershader.fragmentshader">the terrain stages</a>,
+    and <a href="https://github.com/scallyw4g/bonsai/blob/master/shaders/terrain/world_edit.fragmentshader">the edit interpreter</a>.
+  </p>
+</body>
+</html>
