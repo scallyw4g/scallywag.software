@@ -297,6 +297,22 @@ img.full-width {
   margin-bottom: 1.5rem;
 }
 
+.bonsai-worlds-hero {
+  margin-bottom: 1.5rem;
+  background-color: var(--background-dark);
+  background-image:
+    linear-gradient(to right, var(--background-dark), rgba(21, 21, 21, .8) 0%, transparent 100%),
+    linear-gradient(rgba(21, 21, 21, 0.5), rgba(21, 21, 21, 0.5)),
+    url("/assets/bonsai_orc_outpost_2.png");
+  background-position: center;
+  background-size: cover;
+  text-shadow: 0 1px 3px #000, 0 2px 8px #000;
+}
+
+.bonsai-worlds-hero .part-link-container {
+  margin-bottom: 0;
+}
+
 .terrain-pipeline-figure {
   margin: 0 0 1.3rem;
 }
